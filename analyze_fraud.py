@@ -8,7 +8,7 @@ from features import build_model_frame
 from risk_rules import label_risk, score_transaction
 
 
-DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+DATA_DIR = Path(__file__).resolve().parent
 
 
 def load_inputs() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -35,22 +35,29 @@ def summarize_results(scored: pd.DataFrame, chargebacks: pd.DataFrame) -> pd.Dat
             total_amount_usd=("amount_usd", "sum"),
             avg_amount_usd=("amount_usd", "mean"),
         )
-        .sort_values("risk_label")
     )
 
-    known_fraud = scored.merge(chargebacks[["transaction_id"]], on="transaction_id", how="left", indicator=True)
+    known_fraud = scored.merge(
+        chargebacks[["transaction_id", "loss_amount_usd"]], on="transaction_id", how="left", indicator=True
+    )
     known_fraud["is_chargeback"] = (known_fraud["_merge"] == "both").astype(int)
+    known_fraud["loss_amount_usd"] = known_fraud["loss_amount_usd"].fillna(0)
 
     fraud_by_label = (
         known_fraud.groupby("risk_label", as_index=False)
         .agg(
-            chargebacks=("is_chargeback", "sum")
+            chargebacks=("is_chargeback", "sum"),
+            fraud_loss_usd=("loss_amount_usd", "sum"),
         )
     )
 
     summary = summary.merge(fraud_by_label, on="risk_label", how="left")
     summary["chargeback_rate"] = summary["chargebacks"] / summary["transactions"]
-    return summary
+
+    # Show the riskiest group first so business users read high -> medium -> low.
+    risk_order = {"high": 0, "medium": 1, "low": 2}
+    summary = summary.sort_values("risk_label", key=lambda labels: labels.map(risk_order))
+    return summary.reset_index(drop=True)
 
 
 def main() -> None:
